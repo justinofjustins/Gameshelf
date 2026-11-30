@@ -1,3 +1,5 @@
+// Automated tests for GameShelf. Run with: npm test
+// This file starts its own temporary server and database, then cleans them up.
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
