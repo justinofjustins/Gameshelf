@@ -1,17 +1,9 @@
 {
   "name": "gameshelf",
-  "version": "1.0.0",
-  "description": "A video game catalogue PWA for Software Engineering",
+  "version": "1.1.0",
+  "description": "A simple video game catalogue for a Year 12 Software Engineering project",
   "main": "server.js",
-  "scripts": {
-    "start": "node server.js",
-    "test": "node test.js"
-  },
-  "engines": {
-    "node": ">=18"
-  },
-  "dependencies": {
-    "better-sqlite3": "^11.0.0",
-    "express": "^4.19.2"
-  }
+  "scripts": {"start": "node server.js", "test": "node test.js"},
+  "engines": {"node": ">=18"},
+  "dependencies": {"better-sqlite3": "^11.0.0", "express": "^4.19.2"}
 }
