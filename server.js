@@ -1,4 +1,4 @@
-// GameShelf server: handles browser requests and stores games in SQLite.
+//GameShelf server: handles browser requests and stores games in SQLite.
 const express = require('express');
 const path = require('path');
 const Database = require('better-sqlite3');
@@ -10,7 +10,7 @@ const db = new Database(databaseFile);
 app.use(express.json({ limit: '10kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Create the table when the database is first opened.
+//create the table when the database is first opened.
 db.exec(`
   CREATE TABLE IF NOT EXISTS games (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -24,7 +24,7 @@ db.exec(`
   )
 `);
 
-// Add the cover column to older databases without deleting existing games.
+//add the cover column to older databases without deleting existing games
 const columns = db.prepare('PRAGMA table_info(games)').all();
 if (!columns.some(column => column.name === 'cover')) {
   db.prepare("ALTER TABLE games ADD COLUMN cover TEXT NOT NULL DEFAULT ''").run();
@@ -39,7 +39,7 @@ const SORTS = {
   newest: 'id DESC'
 };
 
-// Add starter records only when the database is empty.
+//add starter records only when the database is empty
 if (db.prepare('SELECT COUNT(*) AS count FROM games').get().count === 0) {
   const insert = db.prepare('INSERT INTO games (title, genre, platform, year, rating, notes, favourite) VALUES (?, ?, ?, ?, ?, ?, ?)');
   const starterGames = [
@@ -53,12 +53,12 @@ if (db.prepare('SELECT COUNT(*) AS count FROM games').get().count === 0) {
   addStarterGames();
 }
 
-// Convert query values to strings safely.
+//convert query values to strings safely
 function text(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-// READ: return games that match the search, filters and sort order.
+//READ: return games that match the search, filters and sort order
 app.get('/api/games', (req, res) => {
   const search = text(req.query.q).slice(0, 100);
   const genre = text(req.query.genre);
@@ -82,12 +82,12 @@ app.get('/api/games', (req, res) => {
   if (minRating) { sql += ' AND rating >= ?'; values.push(minRating); }
   if (favourite === '1') sql += ' AND favourite = 1';
 
-  // Only use a sort expression from this fixed list, never raw user input.
+  //only use a sort expression from this fixed list, never raw user input
   sql += ` ORDER BY ${Object.prototype.hasOwnProperty.call(SORTS, sort) ? SORTS[sort] : SORTS.title}`;
   res.json(db.prepare(sql).all(...values));
 });
 
-// Check all new game information on the server.
+//Check all new game information on the server
 function validateGame(game) {
   const title = typeof game.title === 'string' ? game.title.trim() : '';
   const notes = typeof game.notes === 'string' ? game.notes.trim() : '';
@@ -105,7 +105,7 @@ function validateGame(game) {
   return null;
 }
 
-// CREATE: validate and save a new game.
+//CREATE: validate and save a new game
 app.post('/api/games', (req, res) => {
   const game = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
   const error = validateGame(game);
@@ -120,7 +120,7 @@ app.post('/api/games', (req, res) => {
   res.status(201).json(db.prepare('SELECT * FROM games WHERE id = ?').get(result.lastInsertRowid));
 });
 
-// UPDATE: edit an existing game.
+//UPDATE: edit an existing game
 app.put('/api/games/:id', (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id < 1) return res.status(404).json({ error: 'Game not found.' });
@@ -136,7 +136,7 @@ app.put('/api/games/:id', (req, res) => {
   res.json(db.prepare('SELECT * FROM games WHERE id = ?').get(id));
 });
 
-// UPDATE: switch favourite between 0 and 1.
+//UPDATE: switch favourite between 0 and 1
 app.put('/api/games/:id/favourite', (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id < 1) return res.status(404).json({ error: 'Game not found.' });
@@ -154,7 +154,7 @@ app.delete('/api/games/:id', (req, res) => {
   res.status(204).end();
 });
 
-// Return a helpful error for invalid JSON instead of an HTML error page.
+//Return a helpful error for invalid JSON instead of an HTML error page.
 app.use((error, req, res, next) => {
   if (error instanceof SyntaxError && error.status === 400 && 'body' in error) {
     return res.status(400).json({ error: 'Please send valid JSON.' });
