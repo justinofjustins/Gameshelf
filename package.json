@@ -1,7 +1,7 @@
 {
   "name": "gameshelf",
   "version": "1.1.0",
-  "description": "A simple video game catalogue for a Year 12 Software Engineering project",
+  "description": "A simple video game catalogue",
   "main": "server.js",
   "scripts": {"start": "node server.js", "test": "node test.js"},
   "engines": {"node": ">=18"},

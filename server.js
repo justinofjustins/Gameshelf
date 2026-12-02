@@ -1,170 +1,123 @@
-//GameShelf server: handles browser requests and stores games in SQLite.
 const express = require('express');
 const path = require('path');
 const Database = require('better-sqlite3');
 
 const app = express();
-const databaseFile = process.env.DB_FILE || path.join(__dirname, 'games.db');
-const db = new Database(databaseFile);
+const db = new Database(path.join(__dirname, 'games.db'));
 
-app.use(express.json({ limit: '10kb' }));
+app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-//create the table when the database is first opened.
-db.exec(`
+//make the games table if it does not exist
+db.prepare(`
   CREATE TABLE IF NOT EXISTS games (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,
     genre TEXT NOT NULL,
     platform TEXT NOT NULL,
     year INTEGER NOT NULL,
-    rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 10),
+    rating INTEGER NOT NULL,
     notes TEXT NOT NULL DEFAULT '',
-    favourite INTEGER NOT NULL DEFAULT 0 CHECK (favourite IN (0, 1))
+    favourite INTEGER NOT NULL DEFAULT 0
   )
-`);
+`).run();
 
-//add the cover column to older databases without deleting existing games
-const columns = db.prepare('PRAGMA table_info(games)').all();
-if (!columns.some(column => column.name === 'cover')) {
-  db.prepare("ALTER TABLE games ADD COLUMN cover TEXT NOT NULL DEFAULT ''").run();
-}
+const genres = ['Action', 'Platformer', 'RPG', 'Sandbox', 'Racing', 'Sports', 'Puzzle', 'Shooter', 'Strategy', 'Horror'];
+const platforms = ['PC', 'PS5', 'Xbox', 'Switch', 'Mobile'];
 
-const GENRES = ['Action', 'Platformer', 'RPG', 'Sandbox', 'Racing', 'Sports', 'Puzzle', 'Shooter', 'Strategy', 'Horror'];
-const PLATFORMS = ['PC', 'PS5', 'Xbox', 'Switch', 'Mobile'];
-const SORTS = {
-  title: 'title COLLATE NOCASE ASC',
-  rating: 'rating DESC, title COLLATE NOCASE ASC',
-  year: 'year DESC, title COLLATE NOCASE ASC',
-  newest: 'id DESC'
-};
-
-//add starter records only when the database is empty
+//add a few games the first time the app is run
 if (db.prepare('SELECT COUNT(*) AS count FROM games').get().count === 0) {
-  const insert = db.prepare('INSERT INTO games (title, genre, platform, year, rating, notes, favourite) VALUES (?, ?, ?, ?, ?, ?, ?)');
-  const starterGames = [
-    ['Hollow Knight', 'Platformer', 'PC', 2017, 10, 'Tough but fair. Amazing atmosphere.', 1],
-    ['Minecraft', 'Sandbox', 'PC', 2011, 9, 'Built a huge base with friends.', 0],
-    ['Mario Kart 8 Deluxe', 'Racing', 'Switch', 2017, 8, 'Best with four players.', 0],
-    ['The Witcher 3', 'RPG', 'PC', 2015, 10, 'Side quests are better than most main stories.', 1],
-    ['FIFA 23', 'Sports', 'PS5', 2022, 6, 'Fun, but the same every year.', 0]
-  ];
-  const addStarterGames = db.transaction(() => starterGames.forEach(game => insert.run(...game)));
-  addStarterGames();
+  const add = db.prepare(`
+    INSERT INTO games (title, genre, platform, year, rating, notes, favourite)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  add.run('Hollow Knight', 'Platformer', 'PC', 2017, 10, 'Amazing atmosphere.', 1);
+  add.run('Minecraft', 'Sandbox', 'PC', 2011, 9, 'Fun to play with friends.', 0);
+  add.run('Mario Kart 8 Deluxe', 'Racing', 'Switch', 2017, 8, 'Great with friends.', 0);
+  add.run('The Witcher 3', 'RPG', 'PC', 2015, 10, 'Great side quests.', 1);
+  add.run('FIFA 23', 'Sports', 'PS5', 2022, 6, 'Fun football game.', 0);
 }
 
-//convert query values to strings safely
-function text(value) {
-  return typeof value === 'string' ? value.trim() : '';
-}
-
-//READ: return games that match the search, filters and sort order
+//GET = read games from the database
 app.get('/api/games', (req, res) => {
-  const search = text(req.query.q).slice(0, 100);
-  const genre = text(req.query.genre);
-  const platform = text(req.query.platform);
-  const sort = text(req.query.sort);
-  const favourite = text(req.query.favourite);
-  const minRatingText = text(req.query.minRating);
-  const minRating = minRatingText === '' ? 0 : Number(minRatingText);
+  const search = String(req.query.search || '').trim();
+  const genre = String(req.query.genre || '').trim();
+  const platform = String(req.query.platform || '').trim();
 
-  if (genre && !GENRES.includes(genre)) return res.status(400).json({ error: 'Invalid genre filter.' });
-  if (platform && !PLATFORMS.includes(platform)) return res.status(400).json({ error: 'Invalid platform filter.' });
-  if (favourite && favourite !== '1') return res.status(400).json({ error: 'Invalid favourite filter.' });
-  if (minRatingText && (!Number.isInteger(minRating) || minRating < 1 || minRating > 10)) {
-    return res.status(400).json({ error: 'Minimum rating must be from 1 to 10.' });
+  let sql = 'SELECT * FROM games WHERE title LIKE ?';
+  const values = [`%${search}%`];
+
+  if (genre) {
+    sql += ' AND genre = ?';
+    values.push(genre);
   }
 
-  let sql = 'SELECT * FROM games WHERE (title LIKE ? OR notes LIKE ?)';
-  const values = [`%${search}%`, `%${search}%`];
-  if (genre) { sql += ' AND genre = ?'; values.push(genre); }
-  if (platform) { sql += ' AND platform = ?'; values.push(platform); }
-  if (minRating) { sql += ' AND rating >= ?'; values.push(minRating); }
-  if (favourite === '1') sql += ' AND favourite = 1';
+  if (platform) {
+    sql += ' AND platform = ?';
+    values.push(platform);
+  }
 
-  //only use a sort expression from this fixed list, never raw user input
-  sql += ` ORDER BY ${Object.prototype.hasOwnProperty.call(SORTS, sort) ? SORTS[sort] : SORTS.title}`;
+  sql += ' ORDER BY title';
   res.json(db.prepare(sql).all(...values));
 });
 
-//Check all new game information on the server
-function validateGame(game) {
-  const title = typeof game.title === 'string' ? game.title.trim() : '';
-  const notes = typeof game.notes === 'string' ? game.notes.trim() : '';
-  const year = Number(game.year);
-  const rating = Number(game.rating);
-
-  if (!title || title.length > 80) return 'Title is required and must be 80 characters or fewer.';
-  if (!GENRES.includes(game.genre)) return 'Please choose a valid genre.';
-  if (!PLATFORMS.includes(game.platform)) return 'Please choose a valid platform.';
-  if (!Number.isInteger(year) || year < 1970 || year > new Date().getFullYear() + 1) return 'Enter a release year from 1970 to next year.';
-  if (!Number.isInteger(rating) || rating < 1 || rating > 10) return 'Rating must be a whole number from 1 to 10.';
-  const cover = typeof game.cover === 'string' ? game.cover.trim() : '';
-  if (notes.length > 300) return 'Notes must be 300 characters or fewer.';
-  if (cover.length > 200) return 'Cover filename must be 200 characters or fewer.';
+//check the information before saving a new game
+function validGame(game) {
+  if (!game.title || game.title.trim() === '') return 'Title is required.';
+  if (!genres.includes(game.genre)) return 'Choose a valid genre.';
+  if (!platforms.includes(game.platform)) return 'Choose a valid platform.';
+  if (!Number.isInteger(Number(game.year))) return 'Year must be a number.';
+  if (Number(game.rating) < 1 || Number(game.rating) > 10) return 'Rating must be 1 to 10.';
   return null;
 }
 
-//CREATE: validate and save a new game
+//POST = add a new game
 app.post('/api/games', (req, res) => {
-  const game = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-  const error = validateGame(game);
+  const error = validGame(req.body);
   if (error) return res.status(400).json({ error });
 
-  const result = db.prepare(`INSERT INTO games (title, genre, platform, year, rating, notes, cover)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
-    game.title.trim(), game.genre, game.platform, Number(game.year), Number(game.rating),
-    typeof game.notes === 'string' ? game.notes.trim() : '',
-    typeof game.cover === 'string' ? game.cover.trim() : ''
+  const game = req.body;
+  const result = db.prepare(`
+    INSERT INTO games (title, genre, platform, year, rating, notes)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(
+    game.title.trim(),
+    game.genre,
+    game.platform,
+    Number(game.year),
+    Number(game.rating),
+    String(game.notes || '').trim()
   );
-  res.status(201).json(db.prepare('SELECT * FROM games WHERE id = ?').get(result.lastInsertRowid));
+
+  const newGame = db.prepare('SELECT * FROM games WHERE id = ?').get(result.lastInsertRowid);
+  res.status(201).json(newGame);
 });
 
-//UPDATE: edit an existing game
-app.put('/api/games/:id', (req, res) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id < 1) return res.status(404).json({ error: 'Game not found.' });
-  const game = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-  const error = validateGame(game);
-  if (error) return res.status(400).json({ error });
-  const result = db.prepare(`UPDATE games SET title = ?, genre = ?, platform = ?, year = ?, rating = ?, notes = ?, cover = ? WHERE id = ?`).run(
-    game.title.trim(), game.genre, game.platform, Number(game.year), Number(game.rating),
-    typeof game.notes === 'string' ? game.notes.trim() : '',
-    typeof game.cover === 'string' ? game.cover.trim() : '', id
-  );
-  if (!result.changes) return res.status(404).json({ error: 'Game not found.' });
-  res.json(db.prepare('SELECT * FROM games WHERE id = ?').get(id));
-});
-
-//UPDATE: switch favourite between 0 and 1
+// PUT = change the favourite value.
 app.put('/api/games/:id/favourite', (req, res) => {
   const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id < 1) return res.status(404).json({ error: 'Game not found.' });
-  const result = db.prepare('UPDATE games SET favourite = 1 - favourite WHERE id = ?').run(id);
-  if (!result.changes) return res.status(404).json({ error: 'Game not found.' });
+  const game = db.prepare('SELECT * FROM games WHERE id = ?').get(id);
+
+  if (!game) return res.status(404).json({ error: 'Game not found.' });
+
+  const newValue = game.favourite ? 0 : 1;
+  db.prepare('UPDATE games SET favourite = ? WHERE id = ?').run(newValue, id);
+
   res.json(db.prepare('SELECT * FROM games WHERE id = ?').get(id));
 });
 
-// DELETE: remove a game from the database.
+//DELETE = remove a game
 app.delete('/api/games/:id', (req, res) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id < 1) return res.status(404).json({ error: 'Game not found.' });
-  const result = db.prepare('DELETE FROM games WHERE id = ?').run(id);
-  if (!result.changes) return res.status(404).json({ error: 'Game not found.' });
-  res.status(204).end();
-});
+  const result = db.prepare('DELETE FROM games WHERE id = ?').run(Number(req.params.id));
 
-//Return a helpful error for invalid JSON instead of an HTML error page.
-app.use((error, req, res, next) => {
-  if (error instanceof SyntaxError && error.status === 400 && 'body' in error) {
-    return res.status(400).json({ error: 'Please send valid JSON.' });
+  if (result.changes === 0) {
+    return res.status(404).json({ error: 'Game not found.' });
   }
-  res.status(500).json({ error: 'Something went wrong on the server.' });
+
+  res.json({ message: 'Game deleted.' });
 });
 
-const PORT = Number(process.env.PORT) || 3000;
-let server;
-if (require.main === module) {
-  server = app.listen(PORT, () => console.log(`GameShelf is running at http://localhost:${PORT}`));
-}
-module.exports = { app, db, server };
+app.listen(3000, () => {
+  console.log('GameShelf is running at http://localhost:3000');
+});
